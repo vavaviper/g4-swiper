@@ -4,12 +4,14 @@ import '@fontsource/poppins/latin-400.css';
 import '@fontsource/poppins/latin-500.css';
 import '@fontsource/poppins/latin-600.css';
 import './style.css';
-import { dateIn, food, readFoodLabel, readReceipt, suggestedExpiry } from './receipt.js';
+import { categoryFor, dateIn, food, readFoodLabel, readReceipt, suggestedExpiry } from './receipt.js';
 
 const icons = { plus: '09f88', fridge: '0ac36', close: '17cf6', calendar: '6020c', search: '865af', clock: '8e4c9', check: 'e48e7' };
-const storageKey = 'swiper-fridge-v1';
+const storageKey = 'swiper-fridge-v2';
+const swipeTipKey = 'swiper-swipe-tip-seen';
+const categories = ['Produce', 'Dairy', 'Meat & seafood', 'Leftovers', 'Other'];
 const starter = [
-  { ...food('Chicken Pasta', dateIn(0)), category: 'Produce', id: 'pasta' },
+  { ...food('Chicken Pasta', dateIn(0)), category: 'Leftovers', id: 'pasta' },
   { ...food('Garlic Bread', dateIn(0), true), id: 'garlic-bread' },
   { ...food('Spinach', dateIn(1), true), id: 'spinach' },
   { ...food('Yogurt', dateIn(2)), id: 'yogurt', owner: 'Varsha' },
@@ -22,13 +24,12 @@ const starter = [
 function initialItems() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (Array.isArray(saved)) {
-      if (!saved.some(item => Object.hasOwn(item, 'photo'))) return saved;
-      const items = saved.map(({ photo, ...details }) => details);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(items));
-      } catch {}
-      return items;
+    if (Array.isArray(saved)) return saved;
+    const legacy = JSON.parse(localStorage.getItem('swiper-fridge-v1'));
+    if (Array.isArray(legacy)) {
+      return legacy.map(({ photo, ...item }) => item.id === 'pasta' && item.category === 'Produce'
+        ? { ...item, category: 'Leftovers' }
+        : item);
     }
   } catch {}
   return starter;
@@ -50,18 +51,19 @@ function Icon({ name }) {
 }
 
 function expiryLabel(expiry) {
-  if (!expiry) return 'No expiry set';
-  if (expiry < dateIn(0)) return 'Expired';
-  if (expiry === dateIn(0)) return 'Expires today';
-  if (expiry === dateIn(1)) return '1 day';
-  return new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' }).format(new Date(`${expiry}T00:00:00`));
+  if (!expiry) return 'No expiry date';
+  const days = (Date.parse(expiry) - Date.parse(dateIn(0))) / 86_400_000;
+  if (days < 0) return 'Expired';
+  if (days === 0) return 'Expires today';
+  return `${days} ${days === 1 ? 'day' : 'days'} left`;
 }
 
-function SwipeFood({ item, urgency, tags, details, open, onToggle, onResolve }) {
+function SwipeFood({ item, urgency, tags, details, peek, tip, open, onToggle, onResolve }) {
   const gesture = useRef(null);
   const suppressClick = useRef(false);
   const [dragWidth, setDragWidth] = useState(null);
   const actionWidth = 140;
+  const restingWidth = peek ? 34 : 0;
 
   function start(event) {
     if (!event.isPrimary || event.button !== 0) return;
@@ -78,7 +80,7 @@ function SwipeFood({ item, urgency, tags, details, open, onToggle, onResolve }) 
     if (!swipe.dragging && (Math.abs(delta) < 10 || Math.abs(delta) <= vertical)) return;
     swipe.dragging = true;
     swipe.delta = delta;
-    setDragWidth(Math.max(0, Math.min(actionWidth, (open ? actionWidth : 0) - delta)));
+    setDragWidth(Math.max(0, Math.min(actionWidth, (open ? actionWidth : restingWidth) - delta)));
   }
 
   function finish(event) {
@@ -92,10 +94,9 @@ function SwipeFood({ item, urgency, tags, details, open, onToggle, onResolve }) 
     if (swipe.delta > 40) onToggle(false);
   }
 
-  const days = Array.from({ length: 7 }, (_, index) => index + 1).find(day => item.expiry === dateIn(day));
-  const width = dragWidth ?? (open ? actionWidth : 0);
+  const width = dragWidth ?? (open ? actionWidth : restingWidth);
   return <div className={`swipe-food ${dragWidth !== null ? 'dragging' : ''} ${open ? 'open' : ''}`} style={{ '--reveal': `${width}px` }}>
-    <button className="food-card compact" aria-label={`Actions for ${item.name}`} aria-expanded={open}
+    <button className="food-card compact" aria-label={`Actions for ${item.name}, ${expiryLabel(item.expiry)}`} aria-expanded={open} aria-describedby={tip ? 'swipe-tip' : undefined}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}
       onClick={event => {
         if (event.detail && suppressClick.current) return;
@@ -103,8 +104,7 @@ function SwipeFood({ item, urgency, tags, details, open, onToggle, onResolve }) 
       }}
       onKeyDown={event => { if (event.key === 'Escape' && open) onToggle(false); }}>
       <span className={`dot ${urgency}`} />
-      <span className="compact-details">{details}<span className="compact-meta">{tags}{days && <span className="expiry">{days} {days === 1 ? 'day' : 'days'} left</span>}</span></span>
-      <span className="swipe-arrow" aria-hidden="true">‹</span>
+      <span className="compact-details">{details}<span className="compact-meta">{tags}<span className="expiry">{expiryLabel(item.expiry)}</span></span></span>
     </button>
     <div className="swipe-actions" aria-hidden={!open}>
       <button className="ate" tabIndex={open ? 0 : -1} onClick={() => onResolve('eaten')}><Icon name="tick" />Ate</button>
@@ -113,22 +113,22 @@ function SwipeFood({ item, urgency, tags, details, open, onToggle, onResolve }) 
   </div>;
 }
 
-function FoodCard({ item, compact, open, onToggle, onResolve }) {
-  const urgency = item.expiry && item.expiry <= dateIn(0) ? 'urgent' : item.expiry && item.expiry <= dateIn(2) ? 'soon' : '';
+function FoodCard({ item, compact, peek, tip, open, onToggle, onResolve, onDetail }) {
+  const urgency = !item.expiry ? 'no-date' : item.expiry <= dateIn(0) ? 'urgent' : item.expiry <= dateIn(2) ? 'soon' : '';
   const tags = <>
     {item.shared && <span className="tag shared">Shared</span>}
     {item.owner && !compact && <span className="tag">{item.owner}</span>}
     {item.fresh && !compact && <span className="tag fresh">New</span>}
   </>;
   const details = <span className="food-name">{item.name}{item.quantity > 1 && <span className="quantity"> ×{item.quantity}</span>}</span>;
-  if (compact) return <SwipeFood item={item} urgency={urgency} tags={tags} details={details} open={open} onToggle={onToggle} onResolve={onResolve} />;
-  return <article className={`food-card ${item.fresh ? 'new' : ''}`}>
-    <div className="card-tags"><span className={`dot ${urgency}`} />{tags}</div>
-    <div>{details}<div className="expiry">{item.expirySource === 'suggested' && 'Suggested · '}{expiryLabel(item.expiry)}</div></div>
-  </article>;
+  if (compact) return <SwipeFood item={item} urgency={urgency} tags={tags} details={details} peek={peek} tip={tip} open={open} onToggle={onToggle} onResolve={onResolve} />;
+  return <button type="button" onClick={onDetail} className={`food-card ${item.fresh ? 'new' : ''}`}>
+    <span className="card-tags"><span className={`dot ${urgency}`} />{tags}</span>
+    <span>{details}<span className="expiry">{expiryLabel(item.expiry)}</span></span>
+  </button>;
 }
 
-function Sheet({ title, onClose, children, full = false, swipeToClose = false }) {
+function Sheet({ title, onClose, children, full = false, review = false, swipeToClose = false, inactive = false }) {
   const gesture = useRef(null);
   const [drag, setDrag] = useState(0);
 
@@ -155,7 +155,7 @@ function Sheet({ title, onClose, children, full = false, swipeToClose = false })
   }
 
   return <div className="backdrop" onClick={onClose}>
-    <section className={`sheet ${full ? 'full-sheet' : ''}`} role="dialog" aria-modal="true" aria-labelledby="sheet-title"
+    <section className={`sheet ${full ? 'full-sheet' : ''} ${review ? 'review-sheet' : ''}`} inert={inactive ? '' : undefined} role="dialog" aria-modal="true" aria-labelledby={review ? 'review-title' : 'sheet-title'}
       style={drag ? { transform: `translateY(${drag}px)` } : undefined}
       onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') onClose(); }}>
       <div className={swipeToClose ? 'swipe-dismiss' : undefined}
@@ -166,7 +166,7 @@ function Sheet({ title, onClose, children, full = false, swipeToClose = false })
         onLostPointerCapture={swipeToClose ? endSwipe : undefined}>
         {!full && <div className="handle" />}
         <div className="sheet-title">
-          <h2 id="sheet-title">{title}</h2>
+          <h2 id={review ? 'review-title' : 'sheet-title'}>{title}</h2>
           <button autoFocus type="button" className="icon-button" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
         </div>
       </div>
@@ -175,31 +175,37 @@ function Sheet({ title, onClose, children, full = false, swipeToClose = false })
   </div>;
 }
 
-function ItemForm({ item, suggested, onSave, onRemove, onAddAnother, queued = 0 }) {
+function ItemForm({ item, suggested, onSave, onRemove, onAddAnother, onChange, requireExplicitExpiry, focusExpiry, queued = 0 }) {
   const [name, setName] = useState(item?.name ?? suggested?.name ?? '');
   const [chosenExpiry, setChosenExpiry] = useState(() =>
-    item ? (item.expirySource === 'suggested' || (item.unreadable && !item.expiry) ? null : item.expiry) : suggested?.expiry || null
+    item ? item.expiry ?? '' : suggested?.expiry || (requireExplicitExpiry ? '' : null)
   );
   const expiry = chosenExpiry ?? suggestedExpiry(name);
-  const expiryIsSuggested = chosenExpiry === null && Boolean(expiry);
+  const expiryIsSuggested = Boolean(expiry) && (chosenExpiry === null || chosenExpiry === item?.expiry && item.expirySource === 'suggested');
+  const [category, setCategory] = useState(item?.category ?? '');
+  const selectedCategory = category || categoryFor(name);
   const [shared, setShared] = useState(item?.shared ?? false);
   const [quantity, setQuantity] = useState(item?.quantity ?? suggested?.quantity ?? '');
   function createItem() {
     return {
       ...food(name.trim(), expiry, shared),
       ...(item && { id: item.id }),
+      category: selectedCategory,
       quantity: Number(quantity) || 1,
       expirySource: expiryIsSuggested ? 'suggested' : undefined,
     };
   }
-  return <form className="item-form" onSubmit={event => {
+  return <form className="item-form" onChange={onChange} onSubmit={event => {
     event.preventDefault();
     if (name.trim() || queued) onSave(name.trim() ? createItem() : null);
   }}>
     {suggested && <p className="photo-hint">{suggested?.name ? 'Check the suggested details before saving.' : 'Food name unclear. Enter a name before saving.'}{suggested?.expiry ? ' Check the printed date on the package.' : ''}</p>}
     <label>Name<input required={!queued} maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="ex. cottage cheese" /></label>
     <label>Quantity<input type="number" min="1" max="999" step="1" inputMode="numeric" placeholder="select quantity" value={quantity} onChange={event => setQuantity(event.target.value)} /></label>
-    <label>Expiry<span className="date-field"><input type="date" value={expiry} onChange={event => setChosenExpiry(event.target.value)} /><Icon name="calendar" /></span>
+    <label>Category<select value={selectedCategory} onChange={event => setCategory(event.target.value)}>
+      {categories.map(option => <option key={option}>{option}</option>)}
+    </select></label>
+    <label>Expiry<span className="date-field"><input type="date" autoFocus={focusExpiry} value={expiry} onChange={event => setChosenExpiry(event.target.value)} /><Icon name="calendar" /></span>
       {expiryIsSuggested && <small className="expiry-hint">Suggested reminder · edit to match your food</small>}
     </label>
     {item && <label className="checkbox"><input type="checkbox" checked={shared} onChange={event => setShared(event.target.checked)} />{shared && <Icon name="check" />}Shared in the fridge</label>}
@@ -327,17 +333,17 @@ function Capture({ receipt, active, error, progress, onFile, onManual }) {
           const player = event.currentTarget;
           if (player.srcObject === stream.current && player.videoWidth) setReady(true);
         }} />
-      {receipt && camera === 'closed' && <div className="camera-guide">
-        <Icon name="receipt" />
-        <p>Fit the whole receipt in the photo</p>
-      </div>}
+      {receipt && camera === 'closed' && <button className="camera-guide" disabled={busy} onClick={openCamera}>
+        <Icon name="camera" />
+        <span>Tap to open camera</span>
+      </button>}
     </div>
     {camera === 'opening' && <p className="scan-message" role="status">Waiting for camera access…</p>}
     {busy && <p className="scan-message" role="status">{!receipt ? 'Identifying food…' : progress == null ? 'Preparing image…' : `Reading receipt… ${progress}%`}</p>}
     {cameraError && <p className="scan-message" role="alert">{cameraError}</p>}
     {error && !busy && !cameraError && <p className="scan-message" role="alert">{error}</p>}
     <div className="camera-controls">
-      {receipt && camera === 'closed' && <button className="capture-manual" disabled={busy} onClick={openCamera}>Open camera</button>}
+      {receipt && camera === 'closed' && <button className="capture-manual" disabled={busy} onClick={openCamera}>Open Camera</button>}
       {camera === 'live' && <button className="shutter" aria-label="Take a picture" disabled={!ready || busy} onClick={takePicture} />}
       <div className="camera-actions">
         {receipt && camera !== 'closed' && <button className="capture-manual" onClick={closeCamera}>Close camera</button>}
@@ -371,12 +377,47 @@ function ReviewRow({ item, onUpdate, onEdit, onRemove }) {
   </li>;
 }
 
+function DecisionDialog({ title, description, primary, secondary, destructive, onPrimary, onSecondary, onCancel }) {
+  const dialog = useRef(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  function choose(action) {
+    dialog.current.close();
+    action();
+  }
+
+  return <dialog ref={dialog} className="decision-dialog" aria-labelledby="decision-title"
+    aria-describedby={description ? 'decision-description' : undefined}
+    onCancel={event => { event.preventDefault(); choose(onCancel ?? onPrimary); }}>
+    <h2 id="decision-title">{title}</h2>
+    {description && <p id="decision-description">{description}</p>}
+    <div className="decision-actions">
+      <button className="primary" autoFocus onClick={() => choose(onPrimary)}>{primary}</button>
+      <button className={`text-button ${destructive ? 'destructive' : ''}`} onClick={() => choose(onSecondary)}>{secondary}</button>
+    </div>
+  </dialog>;
+}
+
 function App() {
   const [items, setItems] = useState(initialItems);
   const [page, setPage] = useState('soon');
   const [overlay, setOverlay] = useState(null);
   const [drafts, setDrafts] = useState([]);
   const [editing, setEditing] = useState(null);
+  const [decision, setDecision] = useState(null);
+  const manualChanged = useRef(false);
+  const [swipeTip, setSwipeTip] = useState(() => {
+    try {
+      return localStorage.getItem(swipeTipKey) !== 'true';
+    } catch {
+      return true;
+    }
+  });
   const [pending, setPending] = useState([]);
   const [suggested, setSuggested] = useState(null);
   const [reviewOrigin, setReviewOrigin] = useState('soon');
@@ -400,6 +441,22 @@ function App() {
     const timeout = window.setTimeout(() => setNotice(null), notice.duration);
     return () => window.clearTimeout(timeout);
   }, [notice]);
+
+  function finishReview() {
+    setPage(reviewOrigin);
+    setDrafts([]);
+    setFoundCount(0);
+  }
+
+  function requestCloseManual() {
+    if (manualChanged.current || pending.length || suggested) setDecision('manual');
+    else close();
+  }
+
+  function requestCloseReview() {
+    if (foundCount || drafts.length) setDecision('review');
+    else finishReview();
+  }
 
   function close() {
     scanRequest.current += 1;
@@ -436,6 +493,7 @@ function App() {
   }
 
   function openManual() {
+    manualChanged.current = false;
     setSuggested(null);
     setPending([]);
     setOverlay('manual');
@@ -482,6 +540,9 @@ function App() {
     persistItems(next, `${additions.length} ${additions.length === 1 ? 'item' : 'items'} added to your fridge.`);
     setOverlay(null);
     setDrafts([]);
+    setPending([]);
+    setSuggested(null);
+    setDecision(null);
     setOpenSwipe(null);
     setQuery('');
     setFilter('All');
@@ -509,56 +570,80 @@ function App() {
   const groups = page === 'soon'
     ? [['Expires today', visibleItems.filter(item => item.expiry && item.expiry <= dateIn(0))],
        ['Next 2 days', visibleItems.filter(item => item.expiry > dateIn(0) && item.expiry <= dateIn(2))],
-       ['This week', visibleItems.filter(item => item.expiry > dateIn(2) && item.expiry <= dateIn(7))]]
-    : ['Produce', 'Dairy', 'Meat & seafood', 'Other'].map(category => [category, visibleItems.filter(item => item.category === category)]);
+       ['This week', visibleItems.filter(item => item.expiry > dateIn(2) && item.expiry <= dateIn(7))],
+       ['No date', visibleItems.filter(item => !item.expiry)]]
+    : categories.map(category => [category, visibleItems.filter(item => item.category === category)]);
+  const firstSoonId = page === 'soon' ? groups.find(([, group]) => group.length)?.[1][0].id : null;
+  useEffect(() => {
+    if (!firstSoonId || !swipeTip) return;
+    try {
+      localStorage.setItem(swipeTipKey, 'true');
+    } catch {}
+  }, [firstSoonId, swipeTip]);
+
+  const missingDates = drafts.filter(item => !item.expiry);
   const dateHeading = new Intl.DateTimeFormat('en-CA', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
 
   return <div className="app">
-    <main className={page === 'review' ? 'review-page' : ''} inert={overlay ? '' : undefined}>
-      {page === 'review' ? <>
-        <h1>Confirm items</h1>
-        <p className="subtitle">Receipt scanned - {foundCount} {foundCount === 1 ? 'item' : 'items'} found</p>
-        {!drafts.length && <p className="empty" role="status">No items left. Scan again or add an item manually.</p>}
-        <ul className="review-list">{drafts.map(item => <ReviewRow key={item.id} item={item} onUpdate={updateDraft} onRemove={removeDraft}
-          onEdit={entry => { setEditing(entry); setOverlay('edit'); }} />)}</ul>
-        <div className="review-actions">
-          <button className="primary" disabled={!drafts.length || drafts.some(item => item.needsConfirmation)} onClick={() => saveItems(drafts)}>Add {drafts.length} {drafts.length === 1 ? 'item' : 'items'}</button>
-          <div className="review-secondary">
-            <button className="text-button" onClick={() => openCapture('receipt')}>Scan again</button>
-            <button className="text-button" onClick={() => setOverlay('add-review')}>Add missing item</button>
-            <button className="text-button" onClick={() => { setPage(reviewOrigin); setDrafts([]); }}>Cancel</button>
-          </div>
-        </div>
-      </> : <>
-        <h1>{page === 'soon' ? 'Eat Soon' : 'Fridge'}</h1>
-        {page === 'soon'
-          ? <p className="today-date">{dateHeading}</p>
-          : <label className="search"><Icon name="search" /><input type="search" aria-label="Search your fridge" placeholder="Search your fridge" value={query} onChange={event => setQuery(event.target.value)} /></label>}
-        <div className="filters" aria-label={page === 'soon' ? 'Filter Eat Soon' : 'Filter fridge'}>{(page === 'soon' ? ['All', 'Shared', 'Mine'] : ['All', 'Mine', 'Shared']).map(option =>
-          <button key={option} aria-pressed={filter === option} onClick={() => { setFilter(option); setOpenSwipe(null); }}>{option}</button>)}</div>
-        <div className={notice ? "inventory-notice" : "visually-hidden"} role="status">{notice?.message}</div>
-        {!groups.some(([, group]) => group.length) && <p className="empty">No matching items.</p>}
-        {groups.map(([title, group]) => group.length > 0 && <section className="group" key={title}>
-          <h2 className={title === 'Expires today' ? 'urgent-heading' : undefined}>{page === 'fridge' ? title.toUpperCase() : title}
-            {page === 'soon' && <span>{group.length} {group.length === 1 ? 'item' : 'items'}</span>}</h2>
-          <div className={page === 'fridge' ? 'grid' : 'list'}>{group.map(item => <FoodCard key={item.id} item={item} compact={page === 'soon'}
-            open={openSwipe === item.id} onToggle={open => setOpenSwipe(open ? item.id : null)}
-            onResolve={action => resolveItem(item, action)} />)}</div>
-        </section>)}
-        {page === 'soon' && resolved && <div className={`resolution-toast ${resolved.action}`}>
-          <Icon name={resolved.action === 'eaten' ? 'utensils' : 'remove'} />
-          <span role="status">{resolved.item.name} {resolved.action}</span>
-          <button onClick={undoResolution}>Undo</button>
-        </div>}
-        <div className="bottom-bar">
-          <nav aria-label="Main navigation">
-            <button aria-current={page === 'soon' ? 'page' : undefined} onClick={() => { setPage('soon'); setFilter('All'); }}><Icon name="clock" />Eat soon</button>
-            <button aria-current={page === 'fridge' ? 'page' : undefined} onClick={() => { setPage('fridge'); setFilter('All'); setOpenSwipe(null); }}><Icon name="fridge" />Fridge</button>
-          </nav>
-          <button className="add-button" aria-label="Add food" onClick={() => { setOpenSwipe(null); setOverlay('menu'); }}><Icon name="plus" /></button>
-        </div>
-      </>}
+    <main hidden={page === 'review'} inert={overlay ? '' : undefined}>
+      <h1>{page === 'soon' ? 'Eat Soon' : 'Fridge'}</h1>
+      {page === 'soon'
+        ? <p className="today-date">{dateHeading}</p>
+        : <label className="search"><Icon name="search" /><input type="search" aria-label="Search your fridge" placeholder="Search your fridge" value={query} onChange={event => setQuery(event.target.value)} /></label>}
+      <div className="filters" aria-label={page === 'soon' ? 'Filter Eat Soon' : 'Filter fridge'}>{['All', 'Mine', 'Shared'].map(option =>
+        <button key={option} aria-pressed={filter === option} onClick={() => { setFilter(option); setOpenSwipe(null); }}>{option}</button>)}</div>
+      <div className={notice ? "inventory-notice" : "visually-hidden"} role="status">{notice?.message}</div>
+      {!groups.some(([, group]) => group.length) && <p className="empty">No matching items.</p>}
+      {groups.map(([title, group]) => group.length > 0 && <section className="group" key={title}>
+        <h2 className={title === 'Expires today' ? 'urgent-heading' : undefined}>{page === 'fridge' ? title.toUpperCase() : title}
+          {page === 'soon' && <span>{group.length} {group.length === 1 ? 'item' : 'items'}</span>}</h2>
+        <div className={page === 'fridge' ? 'grid' : 'list'}>{group.map(item => {
+          const first = item.id === firstSoonId;
+          const tip = first && swipeTip;
+          return <div key={item.id} className="food-entry">
+            {tip && <div className="swipe-tip" id="swipe-tip">
+              Swipe left to mark as Ate or Tossed
+              <button aria-label="Dismiss swipe tip" onClick={() => setSwipeTip(false)}>×</button>
+            </div>}
+            <FoodCard item={item} compact={page === 'soon'} peek={first} tip={tip}
+              open={openSwipe === item.id} onToggle={open => {
+                if (open) setSwipeTip(false);
+                setOpenSwipe(open ? item.id : null);
+              }}
+              onResolve={action => resolveItem(item, action)}
+              onDetail={() => { setEditing(item); setOverlay('detail'); }} />
+          </div>;
+        })}</div>
+      </section>)}
+      {page === 'soon' && resolved && <div className={`resolution-toast ${resolved.action}`}>
+        <Icon name={resolved.action === 'eaten' ? 'utensils' : 'remove'} />
+        <span role="status">{resolved.item.name} {resolved.action}</span>
+        <button onClick={undoResolution}>Undo</button>
+      </div>}
+      <div className="bottom-bar">
+        <nav aria-label="Main navigation">
+          <button aria-current={page === 'soon' ? 'page' : undefined} onClick={() => { setPage('soon'); setFilter('All'); }}><Icon name="clock" />Eat soon</button>
+          <button aria-current={page === 'fridge' ? 'page' : undefined} onClick={() => { setPage('fridge'); setFilter('All'); setOpenSwipe(null); }}><Icon name="fridge" />Fridge</button>
+        </nav>
+        <button className="add-button" aria-label="Add food" onClick={() => { setOpenSwipe(null); setOverlay('menu'); }}><Icon name="plus" /></button>
+      </div>
     </main>
+    {page === 'review' && <Sheet title="Confirm Items" review swipeToClose inactive={Boolean(overlay)} onClose={requestCloseReview}>
+      <p className="subtitle">Receipt scanned - {foundCount} {foundCount === 1 ? 'item' : 'items'} found</p>
+      {!drafts.length && <p className="empty" role="status">No items left. Scan again or add an item manually.</p>}
+      <ul className="review-list">{drafts.map(item => <ReviewRow key={item.id} item={item} onUpdate={updateDraft} onRemove={removeDraft}
+        onEdit={entry => { setEditing(entry); setOverlay('edit'); }} />)}</ul>
+      <div className="review-actions">
+        <button className="primary" disabled={!drafts.length || drafts.some(item => item.needsConfirmation)}
+          onClick={() => missingDates.length ? setDecision('expiry') : saveItems(drafts)}>Add {drafts.length} {drafts.length === 1 ? 'item' : 'items'}</button>
+        <div className="review-secondary">
+          <button className="text-button" onClick={() => openCapture('receipt')}>Scan again</button>
+          <button className="text-button" onClick={() => { manualChanged.current = false; setOverlay('add-review'); }}>Add missing item</button>
+          <button className="text-button" onClick={requestCloseReview}>Cancel</button>
+        </div>
+      </div>
+    </Sheet>}
+
     {overlay === 'menu' && <Sheet title="Add Food" onClose={close} swipeToClose>
       <div className="menu-actions">
         <button className="light" onClick={() => openCapture('receipt')}><Icon name="receipt" />Scan Receipt</button>
@@ -570,19 +655,57 @@ function App() {
     {(overlay === 'receipt' || overlay === 'photo') && <Sheet title={overlay === 'receipt' ? 'Receipt' : 'Photo'} onClose={close} full swipeToClose>
       <Capture key={overlay} receipt={overlay === 'receipt'} active={scan.active} error={scan.error} progress={scan.progress}
         onFile={overlay === 'receipt' ? scanImage : takeFoodPhoto}
-        onManual={() => page === 'review' ? setOverlay('add-review') : openManual()} />
+        onManual={() => {
+          if (page !== 'review') openManual();
+          else {
+            manualChanged.current = false;
+            setOverlay('add-review');
+          }
+        }} />
     </Sheet>}
-    {overlay === 'manual' && <Sheet title={suggested ? "Review food" : "Manually enter"} onClose={close}>
-      <ItemForm key={pending.length} suggested={suggested} queued={pending.length} onAddAnother={item => { setPending([...pending, item]); setSuggested(null); }}
+    {overlay === 'manual' && <Sheet title={suggested ? 'Review food' : 'Manually enter'} onClose={requestCloseManual} swipeToClose>
+      <ItemForm key={pending.length} suggested={suggested} queued={pending.length}
+        onChange={() => { manualChanged.current = true; }}
+        onAddAnother={item => { setPending([...pending, item]); setSuggested(null); }}
         onSave={item => saveItems(item ? [...pending, item] : pending)} />
     </Sheet>}
-    {overlay === 'add-review' && <Sheet title="Manually enter" onClose={close}>
-      <ItemForm onSave={item => { setDrafts(previous => [...previous, item]); close(); }} />
+    {overlay === 'add-review' && <Sheet title="Manually enter" onClose={requestCloseManual} swipeToClose>
+      <ItemForm requireExplicitExpiry onChange={() => { manualChanged.current = true; }}
+        onSave={item => { setDrafts(previous => [...previous, item]); close(); }} />
     </Sheet>}
-    {overlay === 'edit' && <Sheet title="Edit item" onClose={close}>
-      <ItemForm item={editing} onSave={item => { updateDraft(item.id, { ...item, needsConfirmation: false, unreadable: false }); close(); }}
-        onRemove={() => { removeDraft(editing.id); close(); }} />
+    {overlay === 'detail' && <Sheet title={editing.name} onClose={close} swipeToClose>
+      <div className="item-detail">
+        <p>{editing.category} · Qty {editing.quantity ?? 1}</p>
+        <p>{editing.expiry ? `Expires ${new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric' }).format(new Date(`${editing.expiry}T00:00:00`))}` : 'No expiry date'}</p>
+        <button className="light" onClick={() => setOverlay('edit')}>Edit item</button>
+      </div>
     </Sheet>}
+    {(overlay === 'edit' || overlay === 'edit-expiry') && <Sheet title="Edit item" onClose={close} swipeToClose>
+      <ItemForm item={editing} focusExpiry={overlay === 'edit-expiry'} onSave={item => {
+        if (page === 'review') updateDraft(item.id, { ...item, needsConfirmation: false, unreadable: false });
+        else persistItems(items.map(entry => entry.id === item.id ? { ...entry, ...item } : entry), 'Item updated.', 5000);
+        close();
+      }} onRemove={page === 'review' ? () => { removeDraft(editing.id); close(); } : undefined} />
+    </Sheet>}
+    {(decision === 'manual' || decision === 'review') && <DecisionDialog title="Discard changes?"
+      description="Your items won't be saved." primary="Keep editing" secondary="Discard" destructive
+      onPrimary={() => setDecision(null)} onSecondary={() => {
+        if (decision === 'review') finishReview();
+        else {
+          setPending([]);
+          setSuggested(null);
+          close();
+        }
+        setDecision(null);
+      }} />}
+    {decision === 'expiry' && <DecisionDialog
+      title={`${missingDates.length} ${missingDates.length === 1 ? 'item has' : 'items have'} no expiry date`}
+      primary="Add dates" secondary="Add anyway" onCancel={() => setDecision(null)} onPrimary={() => {
+        setDecision(null);
+        setEditing(missingDates[0]);
+        setOverlay('edit-expiry');
+      }} onSecondary={() => saveItems(drafts)} />}
+
   </div>;
 }
 
