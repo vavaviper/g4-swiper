@@ -363,6 +363,7 @@ h1, .sheet h2 { font-size: 32px; line-height: 1.5; font-weight: 600; letter-spac
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 8px;
   padding: 4px 8px 4px 12px;
   border-radius: 10px;
   background: var(--ink);
@@ -391,93 +392,3 @@ h1, .sheet h2 { font-size: 32px; line-height: 1.5; font-weight: 600; letter-spac
 .decision-actions { display: grid; gap: 4px; margin-top: 20px; }
 .decision-actions .text-button { font-size: 14px; }
 .decision-actions .destructive { color: #b52126; }
-
-.add-label,
-.desktop-card-actions { display: none; }
-
-@media (min-width: 700px) {
-  .app { max-width: 1440px; box-shadow: none; }
-  main {
-    --gutter: clamp(32px, 5vw, 72px);
-    padding: 0 var(--gutter) 64px;
-  }
-  main > h1 { margin-top: 32px; font-size: 38px; }
-  .bottom-bar {
-    position: sticky;
-    top: 0;
-    bottom: auto;
-    left: auto;
-    transform: none;
-    width: auto;
-    margin-inline: calc(-1 * var(--gutter));
-    padding: 14px var(--gutter);
-    background: var(--page);
-    border-bottom: 1px solid #c8dde7;
-    pointer-events: auto;
-  }
-  .bottom-bar nav { padding: 4px; box-shadow: none; }
-  .bottom-bar nav button { gap: 8px; padding-inline: 16px; font-size: 14px; }
-  .add-button {
-    display: flex;
-    gap: 8px;
-    width: auto;
-    height: 44px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 10px;
-    box-shadow: none;
-    color: white;
-    font-size: 14px;
-    font-weight: 500;
-  }
-  .add-button .icon { width: 22px; height: 22px; }
-  .add-label { display: inline; }
-  .search { max-width: 430px; }
-  .filters { gap: 10px; }
-  .filters button { min-height: 34px; padding-inline: 16px; font-size: 13px; }
-  .group { margin-top: 32px; }
-  .group h2 { justify-content: flex-start; gap: 12px; }
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 14px;
-    padding-right: 0;
-  }
-  .list { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
-  .swipe-tip { grid-column: 1 / -1; max-width: 520px; }
-  .grid .food-card { min-height: 110px; }
-  .expiry { font-size: 12px; }
-  .backdrop { align-items: center; padding: 24px; }
-  .sheet {
-    width: min(100%, 520px);
-    max-height: calc(100dvh - 48px);
-    border-radius: 24px;
-    box-shadow: 0 12px 40px #19374c40;
-  }
-  .sheet .handle { display: none; }
-  .sheet h2 { overflow-wrap: anywhere; }
-  .review-sheet { width: min(100%, 680px); min-height: 0; }
-  .review-sheet .review-list { margin-top: 24px; }
-  .full-sheet {
-    width: min(100%, 760px);
-    height: auto;
-  }
-  .camera-view { min-height: 0; }
-  .camera-stage video { max-height: min(50dvh, 480px); }
-}
-
-@media (min-width: 700px) and (pointer: fine) {
-  .desktop-card-actions {
-    display: inline;
-    color: var(--blue);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  .swipe-food.dragging .desktop-card-actions { display: none; }
-  .swipe-food .compact { gap: 12px; padding-inline: 14px; }
-  .swipe-food .compact-details { padding-right: 0; }
-  .grid .food-card:hover,
-  .swipe-food .compact:hover { background: #f7fcff; }
-  .camera-guide:hover { background: #14212b; }
-  .date-field .icon { display: none; }
-  .date-field input::-webkit-calendar-picker-indicator { opacity: 1; cursor: pointer; }
-}
