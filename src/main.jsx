@@ -105,6 +105,7 @@ function SwipeFood({ item, urgency, tags, details, peek, tip, open, onToggle, on
       onKeyDown={event => { if (event.key === 'Escape' && open) onToggle(false); }}>
       <span className={`dot ${urgency}`} />
       <span className="compact-details">{details}<span className="compact-meta">{tags}<span className="expiry">{expiryLabel(item.expiry)}</span></span></span>
+      {!open && <span className="desktop-card-actions" aria-hidden="true">Show actions</span>}
     </button>
     <div className="swipe-actions" aria-hidden={!open}>
       <button className="ate" tabIndex={open ? 0 : -1} onClick={() => onResolve('eaten')}><Icon name="tick" />Ate</button>
@@ -586,6 +587,13 @@ function App() {
 
   return <div className="app">
     <main hidden={page === 'review'} inert={overlay ? '' : undefined}>
+      <div className="bottom-bar">
+        <nav aria-label="Main navigation">
+          <button aria-current={page === 'soon' ? 'page' : undefined} onClick={() => { setPage('soon'); setFilter('All'); }}><Icon name="clock" />Eat soon</button>
+          <button aria-current={page === 'fridge' ? 'page' : undefined} onClick={() => { setPage('fridge'); setFilter('All'); setOpenSwipe(null); }}><Icon name="fridge" />Fridge</button>
+        </nav>
+        <button className="add-button" aria-label="Add food" onClick={() => { setOpenSwipe(null); setOverlay('menu'); }}><Icon name="plus" /><span className="add-label">Add food</span></button>
+      </div>
       <h1>{page === 'soon' ? 'Eat Soon' : 'Fridge'}</h1>
       {page === 'soon'
         ? <p className="today-date">{dateHeading}</p>
@@ -597,36 +605,26 @@ function App() {
       {groups.map(([title, group]) => group.length > 0 && <section className="group" key={title}>
         <h2 className={title === 'Expires today' ? 'urgent-heading' : undefined}>{page === 'fridge' ? title.toUpperCase() : title}
           {page === 'soon' && <span>{group.length} {group.length === 1 ? 'item' : 'items'}</span>}</h2>
-        <div className={page === 'fridge' ? 'grid' : 'list'}>{group.map(item => {
-          const first = item.id === firstSoonId;
-          const tip = first && swipeTip;
-          return <div key={item.id} className="food-entry">
-            {tip && <div className="swipe-tip" id="swipe-tip">
-              Swipe left to mark as Ate or Tossed
-              <button aria-label="Dismiss swipe tip" onClick={() => setSwipeTip(false)}>×</button>
-            </div>}
-            <FoodCard item={item} compact={page === 'soon'} peek={first} tip={tip}
-              open={openSwipe === item.id} onToggle={open => {
-                if (open) setSwipeTip(false);
-                setOpenSwipe(open ? item.id : null);
-              }}
-              onResolve={action => resolveItem(item, action)}
-              onDetail={() => { setEditing(item); setOverlay('detail'); }} />
-          </div>;
-        })}</div>
+        <div className={page === 'fridge' ? 'grid' : 'list'}>
+          {group[0].id === firstSoonId && swipeTip && <div className="swipe-tip" id="swipe-tip">
+            Swipe left to mark as Ate or Tossed
+            <button aria-label="Dismiss swipe tip" onClick={() => setSwipeTip(false)}>×</button>
+          </div>}
+          {group.map(item => <FoodCard key={item.id} item={item} compact={page === 'soon'}
+            peek={item.id === firstSoonId} tip={item.id === firstSoonId && swipeTip}
+            open={openSwipe === item.id} onToggle={open => {
+              if (open) setSwipeTip(false);
+              setOpenSwipe(open ? item.id : null);
+            }}
+            onResolve={action => resolveItem(item, action)}
+            onDetail={() => { setEditing(item); setOverlay('detail'); }} />)}
+        </div>
       </section>)}
       {page === 'soon' && resolved && <div className={`resolution-toast ${resolved.action}`}>
         <Icon name={resolved.action === 'eaten' ? 'utensils' : 'remove'} />
         <span role="status">{resolved.item.name} {resolved.action}</span>
         <button onClick={undoResolution}>Undo</button>
       </div>}
-      <div className="bottom-bar">
-        <nav aria-label="Main navigation">
-          <button aria-current={page === 'soon' ? 'page' : undefined} onClick={() => { setPage('soon'); setFilter('All'); }}><Icon name="clock" />Eat soon</button>
-          <button aria-current={page === 'fridge' ? 'page' : undefined} onClick={() => { setPage('fridge'); setFilter('All'); setOpenSwipe(null); }}><Icon name="fridge" />Fridge</button>
-        </nav>
-        <button className="add-button" aria-label="Add food" onClick={() => { setOpenSwipe(null); setOverlay('menu'); }}><Icon name="plus" /></button>
-      </div>
     </main>
     {page === 'review' && <Sheet title="Confirm Items" review swipeToClose inactive={Boolean(overlay)} onClose={requestCloseReview}>
       <p className="subtitle">Receipt scanned - {foundCount} {foundCount === 1 ? 'item' : 'items'} found</p>
